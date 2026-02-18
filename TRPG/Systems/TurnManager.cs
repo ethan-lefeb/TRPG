@@ -36,6 +36,16 @@ namespace TRPG.Systems
             return _combatants[_currentTurn];
         }
 
+        public Combatant GetOtherCombatant(Combatant current)
+        {
+            if (_combatants.Count < 2) return null;
+
+            int currentIndex = _combatants.IndexOf(current);
+            int otherIndex = (currentIndex + 1) % _combatants.Count;
+
+            return _combatants[otherIndex];
+        }
+
         public bool IsCombatOver()
         {
             return _combatants.Count(c => c.IsAlive()) <= 1;

@@ -5,8 +5,6 @@ namespace TRPG.Entities
     public class Player : Character
     {
         public Player(string name, int health, int attack)
-            : base(name, health, attack, 0)
-        {
-        }
+            : base(name, health, attack, 0) { }
     }
 }

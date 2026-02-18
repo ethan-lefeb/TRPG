@@ -1,11 +1,21 @@
 ﻿using TRPG.Entities;
+using TRPG.Systems;
+
+public enum GameState
+{
+    Playing,
+    Combat
+}
+
 
 public class GameEngine
 {
     private Player _player;
     private GameMap _map;
-    private bool _isRunning;
     private List<Enemy> _activeEnemies;
+    private CombatSystem _combatSystem;
+    private GameState _gameState;
+    private bool _isRunning;
 
     public async Task Run()
     {
@@ -17,7 +27,7 @@ public class GameEngine
             DisplayGameState();
             var input = Console.ReadLine();
             ProcessInput(input);
-            await Update();
+            await Task.Delay(100);
         }
     }
 
@@ -25,63 +35,106 @@ public class GameEngine
     {
         _player = new Player("Hero", 100, 10);
         _map = new GameMap(20, 20);
+        _combatSystem = new CombatSystem();
         _activeEnemies = new List<Enemy>();
+        _gameState = GameState.Playing;
 
-        // Add some enemies
-        var enemy1 = new Enemy("Goblin", 30, 8, 3, 25, 10);
-        enemy1.Position = new Position(15, 15);
-        _map.AddEnemy(enemy1);
-        _activeEnemies.Add(enemy1);
+        var goblin = new Enemy("Goblin", 30, 8, 3, 25, 10)
+        {
+            Position = new Position(15, 15)
+        };
 
-        var enemy2 = new Enemy("Orc", 50, 12, 5, 40, 20);
-        enemy2.Position = new Position(5, 5);
-        _map.AddEnemy(enemy2);
-        _activeEnemies.Add(enemy2);
+        var orc = new Enemy("Orc", 50, 12, 5, 40, 20)
+        {
+            Position = new Position(5, 5)
+        };
+
+        _map.AddEnemy(goblin);
+        _map.AddEnemy(orc);
+
+        _activeEnemies.Add(goblin);
+        _activeEnemies.Add(orc);
     }
 
     private void DisplayGameState()
     {
         Console.Clear();
-        Console.WriteLine($"Player: {_player.Name} HP: {_player.Health}/{_player.MaxHealth}");
-        Console.WriteLine($"Position: ({_player.Position.X}, {_player.Position.Y})");
-        Console.WriteLine("Controls: W/A/S/D to move, Q to quit");
-        Console.WriteLine();
-        _map.Draw(_player);
+
+        if (_gameState == GameState.Combat)
+        {
+            var combatant = _combatSystem.GetCurrentCombatant();
+
+            Console.WriteLine("=== COMBAT ===");
+
+            if (combatant is Player)
+            {
+                Console.WriteLine($"Your turn! HP: {_player.Health}/{_player.MaxHealth}");
+                Console.WriteLine("A - Attack | D - Defend | S - Spell | Q - Quit");
+            }
+            else
+            {
+                Console.WriteLine($"{combatant.Name}'s turn...");
+                Console.WriteLine("Press any key to continue.");
+            }
+        }
+        else
+        {
+            Console.WriteLine($"Player: {_player.Name} HP {_player.Health}/{_player.MaxHealth}");
+            Console.WriteLine($"Position: {_player.Position.X}, {_player.Position.Y}");
+            Console.WriteLine("WASD to move | Q to quit\n");
+            _map.Draw(_player);
+        }
     }
 
     private void ProcessInput(string input)
     {
-        if (string.IsNullOrEmpty(input)) return;
+        if (string.IsNullOrWhiteSpace(input)) return;
 
-        Direction? direction = null;
+        if (_gameState == GameState.Combat)
+        {
+            ProcessCombatInput(input.ToLower());
+            return;
+        }
+
         switch (input.ToLower())
         {
-            case "w": direction = Direction.Up; break;
-            case "s": direction = Direction.Down; break;
-            case "a": direction = Direction.Left; break;
-            case "d": direction = Direction.Right; break;
-            case "q": _isRunning = false; return;
+            case "w": MovePlayer(Direction.Up); break;
+            case "s": MovePlayer(Direction.Down); break;
+            case "a": MovePlayer(Direction.Left); break;
+            case "d": MovePlayer(Direction.Right); break;
+            case "q": _isRunning = false; break;
         }
+    }
 
-        if (direction.HasValue)
+    private void ProcessCombatInput(string input)
+    {
+        bool combatEnded = input switch
         {
-            MovePlayer(direction.Value);
+            "a" => _combatSystem.ProcessAttack(),
+            "d" => _combatSystem.ProcessDefend(),
+            "s" => _combatSystem.ProcessSpell(),
+            "q" => EndCombat(),
+            _ => false
+        };
+
+        if (combatEnded)
+        {
+            _gameState = GameState.Playing;
+            Console.ReadKey();
         }
+    }
+
+    private bool EndCombat()
+    {
+        Console.WriteLine("You flee from combat!");
+        _gameState = GameState.Playing;
+        return true;
     }
 
     private void MovePlayer(Direction direction)
     {
-        var newPosition = new Position(_player.Position.X, _player.Position.Y);
+        var newPosition = _player.Position.Offset(direction);
 
-        switch (direction)
-        {
-            case Direction.Up: newPosition.Y--; break;
-            case Direction.Down: newPosition.Y++; break;
-            case Direction.Left: newPosition.X--; break;
-            case Direction.Right: newPosition.X++; break;
-        }
-
-        // Check if move is valid
         if (_map.IsWalkable(newPosition.X, newPosition.Y))
         {
             _player.Move(direction);
@@ -91,55 +144,16 @@ public class GameEngine
 
     private void CheckForCombat()
     {
-        // Check if player is on same position as any enemy
-        var enemyAtPosition = _activeEnemies.FirstOrDefault(e =>
-            e.Position.X == _player.Position.X && e.Position.Y == _player.Position.Y);
+        var enemy = _activeEnemies.FirstOrDefault(e =>
+            e.Position.X == _player.Position.X &&
+            e.Position.Y == _player.Position.Y);
 
-        if (enemyAtPosition != null)
+        if (enemy != null)
         {
-            StartCombat(enemyAtPosition);
-        }
-    }
-
-    private void StartCombat(Enemy enemy)
-    {
-        Console.WriteLine($"Combat with {enemy.Name}!");
-        Console.WriteLine("Press any key to continue...");
-        Console.ReadKey();
-
-        // Combat logic
-        while (_player.IsAlive() && enemy.IsAlive())
-        {
-            // Player attacks
-            int playerDamage = _player.CalculateDamage(enemy);
-            enemy.TakeDamage(playerDamage);
-            Console.WriteLine($"You deal {playerDamage} damage to {enemy.Name}");
-
-            if (!enemy.IsAlive())
-            {
-                Console.WriteLine($"{enemy.Name} defeated!");
-                Console.WriteLine($"Gained {enemy.GoldReward} gold and {enemy.ExperienceReward} experience!");
-                break;
-            }
-
-            // Enemy attacks
-            int enemyDamage = enemy.CalculateDamage(_player);
-            _player.TakeDamage(enemyDamage);
-            Console.WriteLine($"{enemy.Name} deals {enemyDamage} damage to you");
-
-            if (!_player.IsAlive())
-            {
-                Console.WriteLine("You have been defeated!");
-                break;
-            }
-
-            Console.WriteLine("Press any key to continue...");
+            _combatSystem.StartCombat(_player, enemy);
+            _gameState = GameState.Combat;
+            Console.WriteLine($"Encountered {enemy.Name}!");
             Console.ReadKey();
         }
-    }
-
-    private async Task Update()
-    {
-        await Task.Delay(100);
     }
 }
